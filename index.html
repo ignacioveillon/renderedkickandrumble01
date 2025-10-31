@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Kick + Rumble Renderer — Tone.js</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #0d0f14;
+      color: #e6eef8;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+    }
+    button {
+      background: #6be281;
+      color: #07240c;
+      border: none;
+      padding: 12px 22px;
+      border-radius: 10px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    .status {
+      margin-top: 10px;
+      font-size: 14px;
+      color: #aaa;
+    }
+  </style>
+</head>
+<body>
+  <h2>Render Kick + Rumble (8 Beats, 140 BPM)</h2>
+  <button id="renderBtn">Render & Download WAV</button>
+  <div id="status" class="status">Idle</div>
+
+  <script src="https://unpkg.com/tone@next/build/Tone.js"></script>
+  <script>
+    const bpm = 140;
+    const beats = 8;
+    const statusEl = document.getElementById("status");
+    const btn = document.getElementById("renderBtn");
+
+    // WAV encoder
+    function encodeWAV(audioBuffer) {
+      const numChannels = audioBuffer.numberOfChannels;
+      const sampleRate = audioBuffer.sampleRate;
+      const format = 1; // PCM
+      const bitDepth = 16;
+
+      const channelData = [];
+      let length = audioBuffer.length * numChannels * 2 + 44;
+      const buffer = new ArrayBuffer(length);
+      const view = new DataView(buffer);
+      let pos = 0;
+
+      function writeString(s) { for (let i = 0; i < s.length; i++) view.setUint8(pos++, s.charCodeAt(i)); }
+      function writeUint32(v) { view.setUint32(pos, v, true); pos += 4; }
+      function writeUint16(v) { view.setUint16(pos, v, true); pos += 2; }
+
+      // Header
+      writeString('RIFF'); writeUint32(length - 8); writeString('WAVE');
+      writeString('fmt '); writeUint32(16); writeUint16(format); writeUint16(numChannels);
+      writeUint32(sampleRate); writeUint32(sampleRate * numChannels * bitDepth / 8);
+      writeUint16(numChannels * bitDepth / 8); writeUint16(bitDepth);
+      writeString('data'); writeUint32(length - 44);
+
+      for (let c = 0; c < numChannels; c++) channelData.push(audioBuffer.getChannelData(c));
+      const total = audioBuffer.length;
+      for (let i = 0; i < total; i++) {
+        for (let c = 0; c < numChannels; c++) {
+          let sample = Math.max(-1, Math.min(1, channelData[c][i]));
+          sample = sample < 0 ? sample * 0x8000 : sample * 0x7FFF;
+          view.setInt16(pos, sample, true);
+          pos += 2;
+        }
+      }
+      return buffer;
+    }
+
+    async function renderKickRumble() {
+      btn.disabled = true;
+      statusEl.textContent = "Rendering... please wait";
+
+      try {
+        const duration = (beats * 60) / bpm;
+
+        const rendered = await Tone.Offline(async ({ transport }) => {
+          transport.bpm.value = bpm;
+
+          // Clean kick
+          const kick = new Tone.MembraneSynth({
+            pitchDecay: 0.015,
+            octaves: 8,
+            oscillator: { type: "sine" },
+            envelope: { attack: 0.001, decay: 0.15, sustain: 0 }
+          }).toDestination();
+
+          // Rumble
+          const rumble = new Tone.MembraneSynth({
+            pitchDecay: 0.3,
+            octaves: 4,
+            oscillator: { type: "sine" },
+            envelope: { attack: 0.001, decay: 0.9, sustain: 0 }
+          });
+          const filter = new Tone.Filter(200, "lowpass");
+          const reverb = new Tone.Reverb({ decay: 1.4, preDelay: 0.01 });
+          const gain = new Tone.Gain(0.6);
+          rumble.chain(filter, reverb, gain, Tone.Destination);
+
+          // Schedule kicks
+          for (let i = 0; i < beats; i++) {
+            const t = i * Tone.Time("4n").toSeconds();
+            kick.triggerAttackRelease("C1", "8n", t);
+            rumble.triggerAttackRelease("C0", "1n", t);
+          }
+
+          transport.start(0);
+        }, duration);
+
+        const wav = encodeWAV(rendered);
+        const blob = new Blob([wav], { type: "audio/wav" });
+        const url = URL.createObjectURL(blob);
+
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "kick_rumble_8beats.wav";
+        a.click();
+
+        URL.revokeObjectURL(url);
+        statusEl.textContent = "✅ Done! File should download automatically.";
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "❌ Error — see console for details.";
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    btn.addEventListener("click", renderKickRumble);
+  </script>
+</body>
+</html>
